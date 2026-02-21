@@ -3,12 +3,56 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <netinet/ip.h>
+#include <unistd.h>
+#include <pthread.h>
 #include <string.h>
 #include <errno.h>
-#include <unistd.h>
 
-int handleClient(int client_fd)
+void *threadHandler(void *arg)
 {
+    //(int *) type casting void* to int*.  *(int *)arg brings the int in that memory adderess
+    int client_fd = *(int *)arg;
+    free(arg);
+    char buffer[4096];
+    // ssize_t is signed size type. recv will return byte count. -1 so that there is space for '\0'
+    ssize_t bytes = recv(client_fd, buffer, sizeof(buffer) - 1, 0);
+
+    if (bytes <= 0)
+    {
+        close(client_fd);
+        return NULL; // client disconnected or error
+    }
+
+    // null byte. to indicate ending. safe to print as a string
+    buffer[bytes] = '\0';
+
+    // find the first line
+    char *end = strstr(buffer, "\r\n");
+
+    if (end == NULL)
+    {
+        close(client_fd);
+        return NULL;
+    }
+    // length of the first line. buffer is a pointer to the start of the string. and end is a pointe
+    // to the end of the first line
+    int line_len = end - buffer;
+
+    char line[1024];
+
+    memcpy(line, buffer, line_len);
+    line[line_len] = '\0';
+
+    char method[8];
+    char path[256];
+
+    sscanf(line, "%7s %255s", method, path);
+
+    // send a response
+    const char *response = "HTTP/1.1 200 OK\r\n\r\n";
+    send(client_fd, response, strlen(response), 0);
+    close(client_fd);
+    return NULL;
 }
 
 int main()
@@ -70,39 +114,25 @@ int main()
     printf("Waiting for a client to connect...\n");
     client_addr_len = sizeof(client_addr);
 
-    // accept returns a file descriptor of a socket assigned to the client
-    int client_fd = accept(server_fd, (struct sockaddr *)&client_addr, &client_addr_len);
+    while (1)
+    {
+        // accept returns a file descriptor of a socket assigned to the client
+        int client_fd = accept(server_fd, (struct sockaddr *)&client_addr, &client_addr_len);
+        if (client_fd < 0)
+        {
+            perror("accept failed");
+            continue;
+        }
+        printf("Client connected\n");
 
-    printf("Client connected\n");
+        int *fd_ptr = malloc(sizeof(int));
+        // using pointer pthread_create takes a pointer to the arg
+        *fd_ptr = client_fd;
 
-    // lsiten of http request of the client
-
-    char buffer[4096];
-    // ssize_t is signed size type. recv will return byte count. -1 so that there is space for '\0'
-    ssize_t bytes = recv(client_fd, buffer, sizeof(buffer) - 1, 0);
-
-    // null byte. to indicate ending. safe to print as a string
-    buffer[bytes] = '\0';
-
-    // find the first line
-    char *end = strstr(buffer, "\r\n");
-    // length of the first line. buffer is a pointer to the start of the string. and end is a pointe
-    // to the end of the first line
-    int line_len = end - buffer;
-
-    char line[1024];
-
-    memcpy(line, buffer, line_len);
-    line[line_len] = '\0';
-
-    char method[8];
-    char path[256];
-
-    sscanf(line, "%7s %255s", method, path);
-
-    // send a response
-    const char *response = "HTTP/1.1 200 OK\r\n\r\n";
-    send(client_fd, response, strlen(response), 0);
+        pthread_t thread;
+        pthread_create(&thread, NULL, handle_client, fd_ptr);
+        pthread_detach(thread);
+    }
 
     close(server_fd);
 
