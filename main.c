@@ -38,7 +38,7 @@ void *threadHandler(void *arg)
     // to the end of the first line
     int line_len = end - buffer;
 
-    char line[1024];
+    char line[2024];
 
     memcpy(line, buffer, line_len);
     line[line_len] = '\0';
